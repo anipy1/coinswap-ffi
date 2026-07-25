@@ -1,0 +1,15 @@
+justfile
+scripts/
+
+# Local build and generated tool output
+**/build/
+**/.dart_tool/
+native/target/
+Cargo.lock
+# Ship the native crate lockfile so published package builds use the pinned graph.
+!native/Cargo.lock
+
+# Native libraries are built per consumer by Dart Native Assets.
+*.dylib
+*.so
+*.dll

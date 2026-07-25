@@ -1,0 +1,146 @@
+name: Dart Tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'coinswap-dart/**'
+      - 'ffi-commons/**'
+      - '.github/workflows/test-dart.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'coinswap-dart/**'
+      - 'ffi-commons/**'
+      - '.github/workflows/test-dart.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint:
+    name: Format & Analyze
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Check formatting (hand-written files only)
+        working-directory: ./coinswap-dart
+        run: dart format --set-exit-if-changed lib/coinswap_dart.dart lib/src test example hook
+
+  test-dart:
+    name: Test Dart Bindings
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            coinswap-dart/native/target/
+          key: ${{ runner.os }}-cargo-dart-${{ hashFiles('coinswap-dart/native/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-dart-
+            ${{ runner.os }}-cargo-
+
+      - name: Setup Rust (per rust-toolchain.toml)
+        working-directory: ./coinswap-dart/native
+        run: rustup show
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libssl-dev \
+            pkg-config
+
+      - name: Bindings freshness check
+        working-directory: ./coinswap-dart
+        run: |
+          bash ./scripts/generate_bindings.sh
+          git diff --exit-code lib/coinswap.dart \
+            || { echo "::error::lib/coinswap.dart is stale — run scripts/generate_bindings.sh and commit"; exit 1; }
+
+      - name: Analyze
+        working-directory: ./coinswap-dart
+        run: dart analyze --fatal-infos --fatal-warnings lib test example
+
+      - name: Run offline tests
+        working-directory: ./coinswap-dart
+        run: dart test --exclude-tags integration
+
+      - name: Setup Docker environment
+        working-directory: ./ffi-commons
+        run: |
+          chmod +x ffi-docker-setup
+          if docker pull coinswap/bitcoin-mutinynet:latest && docker pull coinswap/coinswap:master; then
+            echo "Using prebuilt Docker images"
+          else
+            echo "Prebuilt image pull failed; falling back to local image build"
+            ./ffi-docker-setup setup
+          fi
+          ./ffi-docker-setup start 4
+
+      - name: Wait for stack ports
+        run: |
+          for i in {1..20}; do
+            all_ok=true
+            for port in 18442 28332 9051; do
+              nc -z 127.0.0.1 "$port" 2>/dev/null && echo "port $port ok" || { echo "port $port not reachable"; all_ok=false; }
+            done
+            if $all_ok; then
+              echo "All ports forwarded to host!"; break
+            fi
+            echo "Retry $i/20..."
+            sleep 2
+          done
+
+      - name: Run integration test (standard swap)
+        working-directory: ./coinswap-dart
+        env:
+          COINSWAP_INTEGRATION_TEST: '1'
+        run: dart test --tags integration -j 1
+
+      - name: Cleanup Docker environment
+        if: always()
+        working-directory: ./ffi-commons
+        run: |
+          ./ffi-docker-setup stop || true
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dart-test-logs
+          path: |
+            ~/.coinswap/taker/debug.log
+            ffi-commons/.coinswap-docker-stack/logs/
+          retention-days: 7

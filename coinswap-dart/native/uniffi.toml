@@ -1,0 +1,3 @@
+[bindings.dart]
+cdylib_name = "coinswap_dart_ffi"
+package_name = "coinswap_dart"

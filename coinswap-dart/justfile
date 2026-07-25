@@ -1,0 +1,46 @@
+[group("Repo")]
+[doc("Default command; list all available commands.")]
+@list:
+  just --list --unsorted
+
+[group("Dart")]
+[doc("Format the Dart codebase.")]
+format:
+  dart format lib/coinswap_dart.dart lib/src test example hook
+
+[group("Dart")]
+[doc("Run static analysis.")]
+analyze:
+  dart analyze --fatal-infos --fatal-warnings lib test example
+
+[group("Dart")]
+[doc("Run offline tests (skips live-swap integration tests).")]
+test *ARGS:
+  dart test --exclude-tags integration {{ if ARGS == "" { "" } else { ARGS } }}
+
+[group("Dart")]
+[doc("Run the live-swap integration tests (requires the ffi-docker-setup stack).")]
+integration-test:
+  COINSWAP_INTEGRATION_TEST=1 dart test --tags integration -j 1
+
+[group("Bindings")]
+[doc("Build native library and regenerate bindings.")]
+generate-bindings:
+  bash ./scripts/generate_bindings.sh
+
+[group("CI")]
+[doc("Run the same checks as CI.")]
+ci:
+  just format
+  just analyze
+  just test
+
+[group("Dart")]
+[doc("Remove build and tool artifacts to start fresh.")]
+clean:
+  rm -rf .dart_tool/
+  rm -rf build/
+  rm -rf native/target/
+  rm -rf coverage/
+  rm -rf example/.dart_tool/
+  rm -rf example/build/
